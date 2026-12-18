@@ -46,6 +46,7 @@ input.num:focus{outline:none;border-color:var(--team)}
 .status.ok{background:rgba(95,201,131,.16);color:#a8f0bf}
 .status.err{background:rgba(224,92,92,.16);color:#ffb3a8}
 .status.info{background:rgba(255,255,255,.06);color:var(--muted)}
+.cur{margin-top:.6rem;text-align:center;font-size:.92rem;color:var(--muted)}.cur b{color:#fff}
 .ord{display:grid;gap:.5rem}
 .ord-row{display:flex;align-items:center;gap:.6rem;padding:.6rem .7rem;border-radius:14px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12)}
 .ord-row .pos{flex:none;width:1.9rem;font-weight:800;color:var(--gold2)}
@@ -82,7 +83,7 @@ input[type=range]{width:100%;height:2.6rem;accent-color:var(--team)}
   let code = (params.get("c") || localStorage.getItem(LS) || "").trim();
   if (params.get("c")) history.replaceState(null, "", location.pathname);
   let team = null, prompt = null, serverAns = null, net = true;
-  let viewKey = "", draft = {}, sendState = null, pollTimer = 0;
+  let viewKey = "", draft = {}, sendState = null, pollTimer = 0, sendSeq = 0, sending = false, codeMiss = 0;
 
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const fmt = (v, step) => {
@@ -97,10 +98,15 @@ input[type=range]{width:100%;height:2.6rem;accent-color:var(--team)}
     const n = Number(t);
     return Number.isFinite(n) ? n : null;
   };
+  // Jede Anfrage bricht nach 7 s ab – sonst könnte ein hängendes WLAN die Seite einfrieren
   function rpc(fn, args) {
-    return fetch(`${cfg.url}/rest/v1/rpc/${fn}`, { method: "POST", headers: { apikey: cfg.key, "Content-Type": "application/json" }, body: JSON.stringify(args) })
-      .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+    const ac = typeof AbortController === "function" ? new AbortController() : null;
+    const to = setTimeout(() => ac && ac.abort(), 7000);
+    return fetch(`${cfg.url}/rest/v1/rpc/${(cfg.rpc || "wq_") + fn.replace(/^wq_/, "")}`, { method: "POST", cache: "no-store", signal: ac ? ac.signal : undefined, headers: { apikey: cfg.key, "Content-Type": "application/json" }, body: JSON.stringify(args) })
+      .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .finally(() => clearTimeout(to));
   }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   /* ---------- Anmelden ---------- */
   function renderLogin(err) {
@@ -117,8 +123,13 @@ input[type=range]{width:100%;height:2.6rem;accent-color:var(--team)}
   async function join(c) {
     c = String(c || "").trim();
     if (!c) return renderLogin();
+    let rows = null, err = null;
+    for (let i = 0; i < 3; i++) {
+      try { rows = await rpc("wq_join", { p_code: c }); err = null; break; }
+      catch (e) { err = e; if (i < 2) { app.innerHTML = `<main><div class="card center" style="margin-top:12vh"><h1>Verbinde …</h1><p class="muted">Einen Moment bitte.</p></div></main>`; await sleep(1500); } }
+    }
     try {
-      const rows = await rpc("wq_join", { p_code: c });
+      if (err) throw err;
       if (!rows || !rows.length) { localStorage.removeItem(LS); code = ""; return renderLogin("Diesen Code gibt es nicht. Bitte vorne nachschauen."); }
       code = c; localStorage.setItem(LS, c); team = rows[0];
       document.documentElement.style.setProperty("--team", team.color || "#e3c068");
@@ -126,42 +137,92 @@ input[type=range]{width:100%;height:2.6rem;accent-color:var(--team)}
       keepAwake();
     } catch (e) { renderLogin("Keine Verbindung. Bitte WLAN/mobile Daten prüfen und nochmal versuchen."); }
   }
-  function leave() { clearTimeout(pollTimer); localStorage.removeItem(LS); code = ""; team = null; renderLogin(); }
+  function leave(msg) { clearTimeout(pollTimer); localStorage.removeItem(LS); code = ""; team = null; prompt = null; serverAns = null; viewKey = ""; renderLogin(msg); }
 
   /* ---------- Abfragen ---------- */
   async function poll() {
     clearTimeout(pollTimer);
     if (!code) return;
+    const myCode = code;
     try {
-      const st = await rpc("wq_state", { p_code: code });
+      const st = await rpc("wq_state", { p_code: myCode });
+      if (code !== myCode) return;
       net = true;
-      if (st.error === "code") return leave();
-      if (st.team) { team = st.team; document.documentElement.style.setProperty("--team", team.color); }
-      const p = st.prompt || { type: "idle" };
-      const key = `${p.round || ""}|${p.phase || ""}|${p.type}`;
-      const ansChanged = JSON.stringify(st.answer || null) !== JSON.stringify(serverAns);
-      serverAns = st.answer || null;
-      if (key !== viewKey) {
-        const newRound = !prompt || p.round !== prompt.round;
-        prompt = p; viewKey = key;
-        if (newRound) { draft = {}; sendState = null; if (p.type !== "idle" && navigator.vibrate) navigator.vibrate(120); }
-        render();
-      } else if (ansChanged) renderTop();
-      else renderTop();
-    } catch (e) { net = false; renderTop(); }
-    pollTimer = setTimeout(poll, document.hidden ? 4000 : 1100);
+      if (st.error === "code") {
+        // erst nach zweimaligem Fehlschlag abmelden (falls vorne gerade die Teams gespeichert werden)
+        if (++codeMiss >= 2) return leave("Euer Team-Code gilt nicht mehr. Bitte den aktuellen Code vorne ablesen.");
+      } else {
+        codeMiss = 0;
+        if (st.team) { team = st.team; document.documentElement.style.setProperty("--team", team.color); }
+        const p = st.prompt || { type: "idle" };
+        const key = `${p.round || ""}|${p.phase || ""}|${p.type}`;
+        const ansChanged = JSON.stringify(st.answer || null) !== JSON.stringify(serverAns);
+        serverAns = st.answer || null;
+        if (key !== viewKey) {
+          const newRound = !prompt || p.round !== prompt.round;
+          prompt = p; viewKey = key;
+          if (newRound) { draft = {}; sendState = null; sendSeq++; sending = false; queued = null; if (p.type !== "idle" && navigator.vibrate) navigator.vibrate(120); }
+          render();
+        } else {
+          renderTop();
+          if (ansChanged && !sending) syncFromTeam();
+        }
+      }
+    } catch (e) {
+      net = false;
+      try { renderTop(); } catch (e2) {}
+    } finally {
+      if (code) pollTimer = setTimeout(poll, document.hidden ? 4000 : 1100);
+    }
+  }
+  // Ein anderes Handy desselben Teams hat geantwortet: Anzeige nachziehen, ohne Eingaben zu stören
+  function syncFromTeam() {
+    const p = prompt;
+    if (!p || p.phase !== "open") return renderCur();
+    if (p.type === "choice" && serverAns && draft.choice !== serverAns.choice) {
+      draft.choice = undefined;
+      app.querySelectorAll(".opt").forEach((x) => x.classList.toggle("sel", Number(x.dataset.i) === serverAns.choice));
+      sendState = { kind: "ok", text: "✓ Euer Team hat geantwortet. Ändern geht bis zur Auflösung." };
+      renderStatus();
+    }
+    renderCur();
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden && code) poll(); });
 
-  async function send(answer) {
+  // Nacheinander senden: es ist immer höchstens eine Anfrage unterwegs, und am Ende zählt die zuletzt getippte Antwort
+  let queued = null;
+  function send(answer) {
+    const seq = ++sendSeq;
+    queued = { answer, seq, round: prompt && prompt.round };
+    sending = true;
     sendState = { kind: "info", text: "Wird gesendet …" }; renderStatus();
-    try {
-      const r = await rpc("wq_answer", { p_code: code, p_round: prompt.round, p_answer: answer });
-      if (r === "ok") { serverAns = answer; sendState = { kind: "ok", text: "✓ Abgeschickt! Ihr könnt bis zur Auflösung noch ändern." }; }
+    pumpSend();
+  }
+  let pumping = false;
+  async function pumpSend() {
+    if (pumping) return;
+    pumping = true;
+    while (queued) {
+      const job = queued;
+      let r = null;
+      for (let i = 0; i < 4 && r === null && queued === job; i++) {
+        if (i) await sleep(800 * i);
+        try { r = await rpc("wq_answer", { p_code: code, p_round: job.round, p_answer: job.answer }); }
+        catch (e) { r = null; }
+      }
+      if (queued !== job) continue; // inzwischen neuer getippt – das Neueste senden
+      queued = null;
+      if (job.seq !== sendSeq || !prompt || prompt.round !== job.round) break;
+      sending = false;
+      if (r === "ok") { serverAns = job.answer; sendState = { kind: "ok", text: "✓ Abgeschickt! Ihr könnt bis zur Auflösung noch ändern." }; }
       else if (r === "zu") sendState = { kind: "err", text: "Zu spät – die Frage ist schon gesperrt." };
+      else if (r === "code") sendState = { kind: "err", text: "Euer Team-Code gilt nicht mehr – bitte abmelden und neu eingeben." };
+      else if (r === null) sendState = { kind: "err", text: "Keine Verbindung – bitte nochmal abschicken." };
       else sendState = { kind: "err", text: "Das hat nicht geklappt. Nochmal versuchen." };
-    } catch (e) { sendState = { kind: "err", text: "Keine Verbindung – nochmal tippen." }; }
-    renderStatus();
+      renderStatus();
+      renderCur();
+    }
+    pumping = false;
   }
 
   let wake = null;
@@ -184,6 +245,22 @@ input[type=range]{width:100%;height:2.6rem;accent-color:var(--team)}
     s.className = sendState ? `status ${sendState.kind}` : "";
     s.textContent = sendState ? sendState.text : "";
   }
+  function curText() {
+    const p = prompt, a = serverAns;
+    if (!p || !a || p.type === "idle") return "";
+    if (p.type === "choice" && a.choice != null) return `${(p.letters || "ABCD")[a.choice] || "?"} · ${p.options[a.choice] ?? ""}`;
+    if (p.type === "number" && a.value != null) return `${fmt(Number(a.value))}${p.unit ? " " + p.unit : ""}`;
+    if (p.type === "order" && Array.isArray(a.order)) return a.order.join(" · ");
+    if (p.type === "size" && a.value != null) return `${fmt(Number(a.value), p.step)} ${p.unit || ""}`;
+    return "";
+  }
+  function renderCur() {
+    const el = document.getElementById("cur");
+    if (!el) return;
+    const t = curText();
+    el.hidden = !t;
+    el.innerHTML = t ? `Abgegeben fürs Team: <b>${esc(t)}</b>` : "";
+  }
   function head(p) {
     return `${p.kicker ? `<p class="kicker">${esc(p.kicker)}</p>` : ""}<p class="q">${esc(p.title)}</p>`;
   }
@@ -200,10 +277,11 @@ input[type=range]{width:100%;height:2.6rem;accent-color:var(--team)}
     else if (p.type === "order") body = orderView(p, open, revealed);
     else if (p.type === "size") body = sizeView(p, open, revealed);
     if (p.phase === "locked") body += `<div class="status info">🔒 Gesperrt – gleich kommt die Auflösung.</div>`;
-    app.innerHTML = topHtml() + `<main>${body}<div id="st"></div></main>`;
+    app.innerHTML = topHtml() + `<main>${body}<div id="st"></div><div id="cur" class="cur" hidden></div></main>`;
     document.getElementById("out").onclick = leave;
     if (!sendState && serverAns && open) sendState = { kind: "ok", text: "✓ Antwort ist angekommen. Ändern geht bis zur Auflösung." };
     renderStatus();
+    if (p.type !== "idle") renderCur();
     wire(p, open);
   }
 
@@ -336,6 +414,7 @@ input[type=range]{width:100%;height:2.6rem;accent-color:var(--team)}
   }
 
   if (!cfg) { app.innerHTML = `<main><div class="card center">Diese Seite funktioniert nur in der Online-Version.</div></main>`; return; }
+  window.addEventListener("online", () => { if (code) poll(); });
   if (code) join(code); else renderLogin();
 })();
 </script>

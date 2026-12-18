@@ -4734,6 +4734,32 @@ html[data-reduced="true"] .garland i { animation: none; }
 .phone-ov-code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 2.1rem; letter-spacing: 0.18em; color: #fff; }
 .phone-ov-foot { margin: 1.1rem 0 0; text-align: center; color: #cdbf9f; font-size: 0.88rem; }
 
+/* QR-Codes direkt aus der Show: Knopf an jeder Team-Karte, Chips in der Handy-Leiste, Einzelansicht */
+.tcard-top { position: relative; }
+.tcard-qr { position: absolute; top: -0.35rem; right: -0.35rem; width: 1.75rem; height: 1.75rem; display: grid; place-items: center; padding: 0; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--team) 45%, rgba(255,255,255,.12)); background: rgba(10, 24, 16, 0.75); color: rgba(244, 234, 210, 0.75); cursor: pointer; opacity: 0.55; transition: opacity 180ms, transform 180ms, color 180ms; z-index: 2; }
+.tcard-qr svg { width: 1rem; height: 1rem; }
+.tcard:hover .tcard-qr, .tcard-qr:focus-visible { opacity: 1; }
+.tcard-qr:hover { color: #fff; transform: scale(1.08); }
+button.phone-chip { font: inherit; cursor: pointer; }
+button.phone-chip:hover { border-color: var(--team, #e3c068); color: #fff; }
+.phone-chip.phone-qr-all { --team: #e3c068; color: #f1dca8; }
+.phone-chip.phone-qr-all svg { width: 0.95rem; height: 0.95rem; }
+button.phone-ov-team { font: inherit; color: inherit; cursor: pointer; transition: transform 180ms, background 180ms; }
+button.phone-ov-team:hover { transform: translateY(-2px); background: rgba(255, 255, 255, 0.08); }
+.phone-ov-single { width: min(94vw, 760px); border-color: color-mix(in srgb, var(--team) 60%, transparent); }
+.phone-ov-single h2 .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--team); display: inline-block; }
+.phone-ov-one { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 1rem; }
+.phone-ov-big { display: grid; justify-items: center; gap: 0.6rem; }
+.phone-ov-big .phone-ov-qr { max-width: min(54vh, 440px); padding: 10px; border-radius: 16px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--team) 70%, transparent); }
+.phone-ov-big .phone-ov-code { font-size: 3.4rem; }
+.phone-ov-step { width: 3rem; height: 3rem; }
+.phone-ov-step svg { width: 1.6rem; height: 1.6rem; }
+.phone-ov-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.45rem; margin-top: 1.1rem; }
+.phone-ov-pill { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.35rem 0.8rem; border-radius: 999px; font: inherit; font-size: 0.9rem; color: rgba(244, 234, 210, 0.75); background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); cursor: pointer; }
+.phone-ov-pill .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--team); }
+.phone-ov-pill.on { color: #fff; border-color: var(--team); background: color-mix(in srgb, var(--team) 25%, transparent); }
+.phone-ov-pill.all svg { width: 0.95rem; height: 0.95rem; }
+
     </style>
   </head>
   <body>
@@ -4820,6 +4846,8 @@ function icon(name, extra = "") {
 }
 
 const CUSTOM_ICONS = {
+  "layout-grid": '<rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/>',
+  "qr-code": '<rect x="3.5" y="3.5" width="6" height="6" rx="1"/><rect x="14.5" y="3.5" width="6" height="6" rx="1"/><rect x="3.5" y="14.5" width="6" height="6" rx="1"/><path d="M14.5 14.5h2.5v2.5M20.5 14.5v.01M14.5 20.5h.01M17.5 20.5h3v-3"/>',
   smartphone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 18.5h3"/>',
   mic: '<rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v4M8.5 21.5h7"/>',
   flag: '<path d="M5 21.5V3.5"/><path d="M5 4h12.5l-2.5 4 2.5 4H5"/>',
@@ -4956,10 +4984,17 @@ const Seen = (() => {
     status = s;
     listeners.forEach((fn) => { try { fn(s); } catch (e) {} });
   };
-  const remote = (path, opts) => fetch(table + path, { ...opts, headers: { ...headers, ...(opts && opts.headers) } }).then((r) => {
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    return r;
-  });
+  // Mit Zeitlimit: eine hängende Verbindung darf den Abgleich nie blockieren
+  const remote = (path, opts) => {
+    const ac = typeof AbortController === "function" ? new AbortController() : null;
+    const to = setTimeout(() => ac && ac.abort(), 8000);
+    return fetch(table + path, { ...opts, cache: "no-store", signal: ac ? ac.signal : undefined, headers: { ...headers, ...(opts && opts.headers) } })
+      .then((r) => {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r;
+      })
+      .finally(() => clearTimeout(to));
+  };
   const pending = new Map();
   let flushTimer = null;
   function flush() {
@@ -4971,9 +5006,14 @@ const Seen = (() => {
       .then(() => setStatus("online"))
       .catch(() => { rows.forEach((r) => pending.set(r.id, Date.parse(r.seen_at))); setStatus("offline"); setTimeout(flush, 8000); });
   }
+  const load = (n) => remote("?select=id,seen_at", { method: "GET" }).catch((e) => {
+    if (n <= 1) throw e;
+    setStatus("offline");
+    return new Promise((res) => setTimeout(res, 5000)).then(() => load(n - 1));
+  });
   const ready = !cfg
     ? Promise.resolve()
-    : remote("?select=id,seen_at", { method: "GET" })
+    : load(6)
         .then((r) => r.json())
         .then((rows) => {
           for (const row of rows) map[row.id] = Math.max(map[row.id] || 0, Date.parse(row.seen_at) || 1);
@@ -6465,7 +6505,7 @@ const railCards = new Map();
 let railSig = "";
 
 function railSignature() {
-  return `${session.view === "play" ? "play" : "base"}|${state.teams.map((t) => t.id).join(",")}`;
+  return `${session.view === "play" ? "play" : "base"}|${Live.on() ? "ph" : ""}|${state.teams.map((t) => t.id).join(",")}`;
 }
 
 function buildRail() {
@@ -6577,6 +6617,10 @@ function buildTeamCard(t, i, isPlay) {
       h("div", { class: "score-box" }, roll, h("small", null, "Punkte"))
     )
   );
+  if (Live.on())
+    el.querySelector(".tcard-top").append(
+      h("button", { class: "tcard-qr", type: "button", title: `QR-Code für ${t.name} zeigen`, "aria-label": `QR-Code für ${t.name} zeigen`, onclick: (e) => { e.stopPropagation(); Sound.play("click"); showPhoneCodes(t.id); } }, icon("qr-code"))
+    );
   const card = { el, roll, nameB, meta, crownSlot, rank, prevTally: session.tallies[t.id] ?? 0 };
 
   if (isPlay) {
@@ -7555,9 +7599,9 @@ function viewTeams() {
       }, "rotate-ccw"),
       confirmBtn("all", "Alles zurücksetzen", "Ja, wirklich alles", () => { fullReset(); }, "trash-2"),
       Live.available
-        ? h("button", { class: "btn btn-glass btn-sm", type: "button", onclick: () => { commit({ ...state, phoneMode: state.phoneMode === false }); if (state.phoneMode === false) Live.idle(); refreshView(); } }, icon("smartphone"), state.phoneMode === false ? "Handy-Modus einschalten" : "Handy-Modus ausschalten")
+        ? h("button", { class: "btn btn-glass btn-sm", type: "button", onclick: () => { commit({ ...state, phoneMode: state.phoneMode === false }); if (state.phoneMode === false) Live.idle(); refreshView(); updateRail(); } }, icon("smartphone"), state.phoneMode === false ? "Handy-Modus einschalten" : "Handy-Modus ausschalten")
         : null,
-      Live.available ? h("button", { class: "btn btn-glass btn-sm", type: "button", onclick: showPhoneCodes }, icon("smartphone"), "Team-Codes zeigen") : null
+      Live.available ? h("button", { class: "btn btn-glass btn-sm", type: "button", onclick: () => showPhoneCodes() }, icon("smartphone"), "Team-Codes zeigen") : null
     )
   );
 
@@ -7747,6 +7791,13 @@ window.addEventListener("keydown", (e) => {
   }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
+  if (document.getElementById("phone-ov")) {
+    e.preventDefault();
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") stepPhoneCodes(1);
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") stepPhoneCodes(-1);
+    else if (k === "p" || e.key === "Enter") closePhoneCodes();
+    return;
+  }
 
   if (session.view === "title") {
     if (e.key === "Enter" || e.code === "Space") {
@@ -7827,7 +7878,8 @@ async function boot() {
   Ambient.init();
   await loadCustom();
   Seen.onStatus(() => { if (session.view === "title" && !titleUi.msg) refreshView(); });
-  if (Live.available) { Live.syncTeams(true); Live.idle(); }
+  // Kein „Pause“ beim Start: ein zweites geöffnetes Moderator-Fenster darf eine laufende Handy-Frage nicht beenden
+  if (Live.available) Live.syncTeams(true);
   if (session.view !== "title") buildTopbar();
   go(session.view, { force: true });
   // resume audio on first interaction (autoplay policies)
@@ -11427,15 +11479,19 @@ const Live = (() => {
   const cfg = typeof window !== "undefined" ? window.QUIZ_SYNC : null;
   const key = typeof window !== "undefined" ? window.QUIZ_HOST : null;
   const available = !!(cfg && key);
-  let chain = Promise.resolve();
-  let teamSig = "";
   let status = available ? "bereit" : "aus";
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  function rpc(fn, args) {
-    return fetch(`${cfg.url}/rest/v1/rpc/${fn}`, {
+  // Jede Anfrage bricht nach 8 s ab – eine hängende Verbindung darf nichts blockieren
+  function rpc(fn, args, ms = 8000) {
+    const ac = typeof AbortController === "function" ? new AbortController() : null;
+    const to = setTimeout(() => ac && ac.abort(), ms);
+    return fetch(`${cfg.url}/rest/v1/rpc/${(cfg.rpc || "wq_") + fn.replace(/^wq_/, "")}`, {
       method: "POST",
       headers: { apikey: cfg.key, "Content-Type": "application/json" },
       body: JSON.stringify(args),
+      signal: ac ? ac.signal : undefined,
+      cache: "no-store",
     }).then((r) => {
       if (!r.ok) throw new Error("HTTP " + r.status);
       status = "online";
@@ -11443,10 +11499,40 @@ const Live = (() => {
     }).catch((e) => {
       status = "offline";
       throw e;
-    });
+    }).finally(() => clearTimeout(to));
   }
-  // Nacheinander senden, damit „Frage öffnen“ nie von einem älteren „Pause“ überholt wird
-  const queue = (fn) => (chain = chain.then(fn, fn).catch(() => {}));
+
+  // Sender mit „nur das Neueste zählt“: wird so lange wiederholt, bis es ankommt oder Neueres da ist
+  function latestSender(send) {
+    let want = null, ver = 0, done = 0, busy = false;
+    const waiters = [];
+    async function pump() {
+      if (busy) return;
+      busy = true;
+      while (want) {
+        const item = want;
+        try {
+          await send(item.data);
+          if (want === item) want = null;
+          done = Math.max(done, item.v);
+          for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i].v <= done) waiters.splice(i, 1)[0].res(true);
+        } catch (e) {
+          await sleep(1500);
+        }
+      }
+      busy = false;
+    }
+    return (data, maxWait = 6000) => {
+      const v = ++ver;
+      want = { data, v };
+      const p = new Promise((res) => {
+        waiters.push({ v, res });
+        setTimeout(() => res(false), maxWait);
+      });
+      pump();
+      return p;
+    };
+  }
 
   function ensureCodes() {
     const used = new Set();
@@ -11464,14 +11550,35 @@ const Live = (() => {
     if (changed) commit({ ...state, teams });
   }
 
+  // Codes mit dem Server abgleichen: was dort schon steht, gilt (auch für ein zweites Moderator-Gerät)
+  let teamSig = "";
+  const sendTeams = latestSender(async (payload) => {
+    const res = await rpc("wq_host_sync_teams", { p_key: key, p_teams: payload });
+    const map = Object.fromEntries((res || []).map((r) => [r.id, r.code]));
+    if (state.teams.some((t) => map[t.id] && map[t.id] !== t.code)) {
+      commit({ ...state, teams: state.teams.map((t) => (map[t.id] ? { ...t, code: map[t.id] } : t)) });
+      teamSig = JSON.stringify(state.teams.map((t) => ({ code: t.code, id: t.id, name: t.name, color: t.color })));
+      if (document.getElementById("phone-ov") && typeof renderPhoneCodes === "function") renderPhoneCodes();
+    }
+  });
   function syncTeams(force) {
-    if (!available) return Promise.resolve();
+    if (!available) return Promise.resolve(true);
     ensureCodes();
     const payload = state.teams.map((t) => ({ code: t.code, id: t.id, name: t.name, color: t.color }));
     const sig = JSON.stringify(payload);
-    if (!force && sig === teamSig) return Promise.resolve();
+    if (!force && sig === teamSig) return Promise.resolve(true);
     teamSig = sig;
-    return queue(() => rpc("wq_host_teams", { p_key: key, p_teams: payload }).catch(() => { teamSig = ""; }));
+    return sendTeams(payload);
+  }
+
+  const sendPrompt = latestSender((x) =>
+    x && x.release ? rpc("wq_host_release", { p_key: key, p_round: x.release }) : rpc("wq_host_prompt", { p_key: key, p_data: x })
+  );
+
+  // Runden-ID: Frage + Kennung dieser Show (nach „Zurücksetzen“ neu), damit alte Antworten nie wieder auftauchen
+  function roundId(q) {
+    if (!state.liveNonce) commit({ ...state, liveNonce: Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+    return `${q.id}~${state.liveNonce}`;
   }
 
   return {
@@ -11479,20 +11586,37 @@ const Live = (() => {
     on: () => available && state.phoneMode !== false,
     status: () => status,
     syncTeams,
+    roundId,
     teamUrl: (code) => `${location.origin}/team${code ? "?c=" + encodeURIComponent(code) : ""}`,
-    publish(data) {
-      if (!available) return;
+    publish(data, maxWait) {
+      if (!available) return Promise.resolve(true);
       syncTeams();
-      queue(() => rpc("wq_host_prompt", { p_key: key, p_data: data }));
+      return sendPrompt(data, maxWait);
     },
     idle() {
-      if (!available) return;
-      queue(() => rpc("wq_host_prompt", { p_key: key, p_data: { type: "idle", at: Date.now() } }));
+      if (!available) return Promise.resolve(true);
+      return sendPrompt({ type: "idle", at: Date.now() });
     },
-    answers: (round) => rpc("wq_host_answers", { p_key: key, p_round: round }),
+    // Nur auf „Pause“ stellen, wenn auf den Handys noch genau diese Frage steht
+    release(round) {
+      if (!available) return Promise.resolve(true);
+      return sendPrompt({ release: round });
+    },
+    async answers(round, tries = 1) {
+      for (let i = 0; ; i++) {
+        try {
+          return await rpc("wq_host_answers", { p_key: key, p_round: round }, 6000);
+        } catch (e) {
+          if (i + 1 >= tries) throw e;
+          await sleep(500);
+        }
+      }
+    },
     clear() {
-      if (!available) return Promise.resolve();
-      return queue(() => rpc("wq_host_clear", { p_key: key }));
+      if (!available) return Promise.resolve(true);
+      commit({ ...state, liveNonce: null });
+      sendPrompt({ type: "idle", at: Date.now() });
+      return rpc("wq_host_clear", { p_key: key }).then(() => true, () => false);
     },
   };
 })();
@@ -11503,9 +11627,10 @@ function attachPhone(card, game, ctx) {
   const q = ctx.q;
   const phone = game.phone;
   if (!Live.on() || !phone || !PHONE_CATS.includes(q.category)) return;
-  const round = q.id;
+  const round = Live.roundId(q);
   let answers = {};
   let alive = true;
+  let revealing = false;
   let timer = 0;
   const strip = h("div", { class: "phone-strip" });
   card.append(strip);
@@ -11516,8 +11641,9 @@ function attachPhone(card, game, ctx) {
     strip.append(
       h("span", { class: "phone-label" }, icon("smartphone"), ctx.revealed ? "Handy-Antworten" : `Antworten am Handy · ${n} von ${ctx.teams.length}`),
       ...ctx.teams.map((t) =>
-        h("span", { class: "phone-chip" + (answers[t.id] ? " in" : ""), style: { "--team": t.color } }, h("span", { class: "dot" }), t.name.replace(/^Team\s+/i, ""), answers[t.id] ? h("b", null, "✓") : h("span", { class: "wait" }, "…"))
+        h("button", { class: "phone-chip" + (answers[t.id] ? " in" : ""), type: "button", style: { "--team": t.color }, title: `QR-Code für ${t.name} zeigen`, onclick: () => showPhoneCodes(t.id) }, h("span", { class: "dot" }), t.name.replace(/^Team\s+/i, ""), answers[t.id] ? h("b", null, "✓") : h("span", { class: "wait" }, "…"))
       ),
+      h("button", { class: "phone-chip phone-qr-all", type: "button", title: "QR-Codes aller Teams (P)", onclick: () => showPhoneCodes() }, icon("smartphone"), "QR-Codes"),
       ...(Live.status() === "offline" ? [h("span", { class: "phone-off" }, "Verbindung gestört – Antworten notfalls per Zuruf")] : [])
     );
   }
@@ -11528,9 +11654,9 @@ function attachPhone(card, game, ctx) {
       const rows = (await Live.answers(round)) || [];
       const next = {};
       for (const r of rows) next[r.team_id] = r.answer;
-      if (JSON.stringify(next) !== JSON.stringify(answers)) {
+      if (alive && !ctx.revealed && !revealing && JSON.stringify(next) !== JSON.stringify(answers)) {
         answers = next;
-        phone.apply(answers);
+        try { phone.apply(answers); } catch (e) { console.error(e); }
       }
     } catch (e) {}
     renderStrip();
@@ -11545,10 +11671,11 @@ function attachPhone(card, game, ctx) {
     Live.publish({ ...base, phase: "revealed", solution: phone.solution() });
   }
 
+  let locked = false;
   ctx.phoneLock = () => {
-    clearTimeout(timer);
+    if (locked || ctx.revealed) return;
+    locked = true;
     Live.publish({ ...base, phase: "locked" });
-    poll();
   };
   phone.start?.();
   if (ctx.revealed) {
@@ -11560,29 +11687,35 @@ function attachPhone(card, game, ctx) {
   }
   renderStrip();
 
+  // Auflösen: erst Handys sperren (danach nimmt der Server nichts mehr an), dann die endgültigen
+  // Antworten holen, dann auflösen. So geht keine Antwort verloren, die kurz vorher kam.
   const origReveal = game.setRevealed;
-  game.setRevealed = (...args) => {
+  game.setRevealed = async (...args) => {
+    if (revealing) return;
+    revealing = true;
     clearTimeout(timer);
+    strip.classList.add("busy");
+    try {
+      await Live.publish({ ...base, phase: "locked" }, 3500);
+      const rows = await Promise.race([Live.answers(round, 3), new Promise((_, rej) => setTimeout(() => rej(new Error("zeit")), 4500))]);
+      const next = {};
+      for (const r of rows || []) next[r.team_id] = r.answer;
+      answers = next;
+    } catch (e) {
+      /* ohne Netz: mit den zuletzt geholten Antworten weitermachen */
+    }
+    strip.classList.remove("busy");
+    if (!alive) return;
+    try { phone.apply(answers); } catch (e) { console.error(e); }
+    origReveal?.(...args);
     publishRevealed();
-    // Letzte Antworten noch holen, dann auswerten
-    Live.answers(round)
-      .then((rows) => {
-        const next = {};
-        for (const r of rows || []) next[r.team_id] = r.answer;
-        answers = next;
-      })
-      .catch(() => {})
-      .finally(() => {
-        phone.apply(answers);
-        origReveal?.(...args);
-        renderStrip();
-      });
+    renderStrip();
   };
   const origDestroy = game.destroy;
   game.destroy = () => {
     alive = false;
     clearTimeout(timer);
-    Live.idle();
+    Live.release(round);
     origDestroy?.();
   };
 }
@@ -11627,38 +11760,85 @@ function qrSvg(text) {
   return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
 }
 
-function showPhoneCodes() {
+// focusId: nur dieses Team groß zeigen (aus der Show heraus: Team-Karte oder Handy-Leiste)
+let phoneFocus = null;
+function showPhoneCodes(focusId) {
   if (!Live.available) return;
   Live.syncTeams(true);
   closePhoneCodes();
-  const ov = h(
-    "div",
-    { class: "phone-ov", id: "phone-ov", onclick: (e) => { if (e.target.id === "phone-ov") closePhoneCodes(); } },
+  phoneFocus = typeof focusId === "string" && state.teams.some((t) => t.id === focusId) ? focusId : null;
+  const ov = h("div", { class: "phone-ov", id: "phone-ov", onclick: (e) => { if (e.target.id === "phone-ov") closePhoneCodes(); } });
+  document.body.append(ov);
+  renderPhoneCodes();
+}
+function stepPhoneCodes(dir) {
+  const ids = state.teams.map((t) => t.id);
+  if (!ids.length || !document.getElementById("phone-ov")) return;
+  const i = phoneFocus ? ids.indexOf(phoneFocus) : dir > 0 ? -1 : 0;
+  phoneFocus = ids[(i + dir + ids.length) % ids.length];
+  renderPhoneCodes();
+}
+function renderPhoneCodes() {
+  const ov = document.getElementById("phone-ov");
+  if (!ov) return;
+  const url = Live.teamUrl("").replace(/^https?:\/\//, "");
+  const close = h("button", { class: "btn btn-glass btn-sm phone-ov-x", type: "button", onclick: closePhoneCodes }, icon("x"), "Schließen");
+  const t = phoneFocus && state.teams.find((x) => x.id === phoneFocus);
+  ov.textContent = "";
+  if (t) {
+    ov.append(
+      h(
+        "div",
+        { class: "phone-ov-card phone-ov-single", style: { "--team": t.color } },
+        h("div", { class: "phone-ov-head" },
+          h("h2", null, h("span", { class: "dot" }), t.name),
+          h("p", null, "QR-Code scannen oder ", h("b", null, url), " öffnen und den Code eingeben."),
+          close
+        ),
+        h("div", { class: "phone-ov-one" },
+          h("button", { class: "iconbtn phone-ov-step", type: "button", "aria-label": "Vorheriges Team", title: "Vorheriges Team (←)", onclick: () => stepPhoneCodes(-1) }, icon("chevron-left")),
+          h("div", { class: "phone-ov-big" },
+            h("div", { class: "phone-ov-qr" }, raw(qrSvg(Live.teamUrl(t.code)))),
+            h("div", { class: "phone-ov-code" }, t.code)
+          ),
+          h("button", { class: "iconbtn phone-ov-step", type: "button", "aria-label": "Nächstes Team", title: "Nächstes Team (→)", onclick: () => stepPhoneCodes(1) }, icon("chevron-right"))
+        ),
+        h("div", { class: "phone-ov-pills" },
+          state.teams.map((x) =>
+            h("button", { class: "phone-ov-pill" + (x.id === t.id ? " on" : ""), type: "button", style: { "--team": x.color }, onclick: () => { phoneFocus = x.id; renderPhoneCodes(); } },
+              h("span", { class: "dot" }), x.name.replace(/^Team\s+/i, ""))
+          ),
+          h("button", { class: "phone-ov-pill all", type: "button", onclick: () => { phoneFocus = null; renderPhoneCodes(); } }, icon("layout-grid"), "Alle Teams")
+        )
+      )
+    );
+    return;
+  }
+  ov.append(
     h(
       "div",
       { class: "phone-ov-card" },
       h("div", { class: "phone-ov-head" },
         h("h2", null, icon("smartphone"), "Handys verbinden"),
-        h("p", null, "QR-Code scannen oder ", h("b", null, Live.teamUrl("").replace(/^https?:\/\//, "")), " öffnen und den Team-Code eingeben."),
-        h("button", { class: "btn btn-glass btn-sm phone-ov-x", type: "button", onclick: closePhoneCodes }, icon("x"), "Schließen")
+        h("p", null, "QR-Code scannen oder ", h("b", null, url), " öffnen und den Team-Code eingeben."),
+        close
       ),
       h(
         "div",
         { class: "phone-ov-grid" },
-        state.teams.map((t) =>
+        state.teams.map((x) =>
           h(
-            "div",
-            { class: "phone-ov-team", style: { "--team": t.color } },
-            h("div", { class: "phone-ov-qr" }, raw(qrSvg(Live.teamUrl(t.code)))),
-            h("div", { class: "phone-ov-name" }, h("span", { class: "dot" }), t.name),
-            h("div", { class: "phone-ov-code" }, t.code)
+            "button",
+            { class: "phone-ov-team", type: "button", style: { "--team": x.color }, title: `${x.name} groß zeigen`, onclick: () => { phoneFocus = x.id; renderPhoneCodes(); } },
+            h("div", { class: "phone-ov-qr" }, raw(qrSvg(Live.teamUrl(x.code)))),
+            h("div", { class: "phone-ov-name" }, h("span", { class: "dot" }), x.name),
+            h("div", { class: "phone-ov-code" }, x.code)
           )
         )
       ),
-      h("p", { class: "phone-ov-foot" }, "Am Handy beantwortet ihr: Allgemeinwissen, Wahrheit oder Bullshit, Schätzfragen, Reihenfolge und den Größen-Schätzer. Alles andere wird weiter reingerufen.")
+      h("p", { class: "phone-ov-foot" }, "Team antippen zum Vergrößern. Am Handy beantwortet ihr: Allgemeinwissen, Wahrheit oder Bullshit, Schätzfragen, Reihenfolge und den Größen-Schätzer. Alles andere wird weiter reingerufen.")
     )
   );
-  document.body.append(ov);
 }
 function closePhoneCodes() {
   document.getElementById("phone-ov")?.remove();
